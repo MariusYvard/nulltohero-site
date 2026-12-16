@@ -1,0 +1,286 @@
+.proof-film {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 4.9rem clamp(1rem, 3.5vw, 4rem) 4.6rem;
+  background: radial-gradient(ellipse at 68% 42%, #302522 0%, #191515 56%, #121012 100%);
+  color: #f9f4eb;
+}
+
+.proof-film-grid {
+  position: absolute;
+  inset: -2rem;
+  pointer-events: none;
+  opacity: .14;
+  background-image: linear-gradient(#ae958321 1px, transparent 1px), linear-gradient(90deg, #ae958321 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.proof-film-layout {
+  position: relative;
+  display: grid;
+  width: min(100%, 78rem);
+  grid-template-areas: "intro" "sample" "findings";
+  gap: clamp(.55rem, 1.7dvh, 1.1rem);
+}
+
+.proof-film-intro { grid-area: intro; align-self: end; }
+
+.proof-film-label {
+  color: #f09380;
+  font: 600 .65rem/1.35 var(--font-mono);
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+
+.proof-film-title {
+  margin: .25rem 0 0;
+  font-size: clamp(1.7rem, 5.3vw, 3.55rem);
+  line-height: .96;
+  font-weight: 900;
+  letter-spacing: -.055em;
+}
+
+.proof-film-break { display: none; }
+
+.proof-film-instruction {
+  margin-top: .35rem;
+  color: #d3c4b8;
+  font-size: .79rem;
+  line-height: 1.35;
+}
+
+.proof-film-window {
+  grid-area: sample;
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #9a7f6a64;
+  border-radius: .9rem;
+  background: #211b1b;
+  box-shadow: 0 2rem 5rem #0008, 0 .4rem 1rem #0005;
+}
+
+.proof-film-chrome {
+  display: flex;
+  min-height: 2rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .2rem .8rem;
+  color: #d9c9b9;
+  font: 500 .65rem/1.3 var(--font-mono);
+}
+
+.proof-film-status { color: #ffaf9b; }
+
+.proof-sample {
+  position: relative;
+  overflow: hidden;
+  height: clamp(12.8rem, 42dvh, 21rem);
+  isolation: isolate;
+}
+
+.proof-specimen,
+.proof-sample-reveal { position: absolute; inset: 0; }
+.proof-sample-reveal { z-index: 1; }
+
+.proof-specimen {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding: .7rem clamp(.8rem, 2.4vw, 2.55rem);
+  overflow: hidden;
+}
+
+.proof-specimen--before {
+  z-index: 0;
+  pointer-events: none;
+  color: #ece3ff;
+  background: radial-gradient(ellipse at 88% 62%, #582488, transparent 48%), linear-gradient(130deg, #17162f, #241747 70%, #19152d);
+}
+
+.proof-specimen--after {
+  color: #211813;
+  background: linear-gradient(100deg, #faf4e9, #eee0cc);
+}
+
+.proof-sample-nav {
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .45rem;
+  font-size: clamp(.58rem, 1.05vw, .87rem);
+}
+
+.proof-sample-nav span:first-child { font-weight: 800; }
+.proof-sample-dot { color: #ee8066; }
+.proof-specimen--after .proof-sample-dot { color: #a72c1c; }
+
+.proof-sample-copy {
+  z-index: 1;
+  max-width: 82%;
+  align-self: center;
+  padding-bottom: .8rem;
+}
+
+.proof-sample-kicker {
+  font: 600 clamp(.5rem, .9vw, .75rem)/1.3 var(--font-mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.proof-specimen--before .proof-sample-kicker { color: #e0b0ff; }
+.proof-specimen--after .proof-sample-kicker { color: #942a1c; }
+
+.proof-sample-title {
+  margin: .32rem 0 .4rem;
+  font-size: clamp(1.55rem, 5.4vw, 4.65rem);
+  line-height: .9;
+  font-weight: 900;
+  letter-spacing: -.07em;
+}
+.proof-specimen--before .proof-sample-title {
+  color: transparent;
+  background: linear-gradient(100deg, #f8caff, #ac9dff 55%, #efacf0);
+  background-clip: text;
+}
+
+.proof-sample-body {
+  max-width: 30ch;
+  min-height: 2.8rem;
+  line-height: 1.25;
+}
+.proof-specimen--before .proof-sample-body { color: #d7c6f4; font-size: 13px; }
+.proof-specimen--after .proof-sample-body { color: #514035; font-size: 16px; }
+
+.proof-sample-action {
+  display: inline-flex;
+  min-height: 1.75rem;
+  align-items: center;
+  gap: .35rem;
+  border-radius: .25rem;
+  padding: .27rem .54rem;
+  color: #fff;
+  font-size: clamp(.62rem, 1.05vw, .9rem);
+  font-weight: 750;
+}
+.proof-specimen--before .proof-sample-action { background: linear-gradient(112deg, #6e38cb, #a3349b); }
+.proof-specimen--after .proof-sample-action {
+  background: #a93021;
+  outline: 2px solid #9c2c1e;
+  outline-offset: 3px;
+}
+.proof-specimen--after a.proof-sample-action:hover { background: #88281c; }
+.proof-specimen--after a.proof-sample-action:focus-visible { outline-color: #211813; }
+
+.proof-sample-geometry {
+  position: absolute;
+  inset: auto -6% 14% auto;
+  width: 41%;
+  aspect-ratio: 1;
+  pointer-events: none;
+}
+.proof-sample-geometry span {
+  position: absolute;
+  inset: var(--offset, 0%);
+  transform: rotate(var(--angle, 0deg));
+}
+.proof-sample-geometry span:nth-child(2) { --offset: 13%; --angle: 22deg; }
+.proof-sample-geometry span:nth-child(3) { --offset: 26%; --angle: -22deg; }
+.proof-specimen--before .proof-sample-geometry span {
+  border: 1px solid #e8bbff86;
+  border-radius: 40%;
+  background: #c75df12b;
+  box-shadow: 0 0 2rem #a068e655;
+}
+.proof-specimen--after .proof-sample-geometry span {
+  border: 1px solid #ab3b29a8;
+  border-radius: 2%;
+  background: transparent;
+}
+
+.proof-sample-beam {
+  position: absolute;
+  z-index: 3;
+  inset-block: 0;
+  width: 2px;
+  pointer-events: none;
+  background: #ff725e;
+  box-shadow: 0 0 1.2rem .15rem #ff493cb3;
+}
+
+.proof-sample-labels {
+  position: absolute;
+  z-index: 2;
+  inset: auto .65rem .5rem;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+  font: 600 .56rem/1 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: .12em;
+}
+.proof-sample-label--after { color: #8d291b; }
+.proof-sample-label--before { color: #e5cdfd; }
+.proof-film[data-proof-phase="before"] .proof-sample-label--after,
+.proof-film[data-proof-phase="after"] .proof-sample-label--before { opacity: 0; }
+
+.proof-film-progress { height: 2px; background: #3c2d2b; }
+.proof-film-progress > div { height: 100%; transform-origin: left center; background: #ef674e; }
+
+.proof-film-findings {
+  grid-area: findings;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: .8rem;
+}
+.proof-film-finding { min-width: 0; border-top: 1px solid #86716480; padding-top: .45rem; }
+.proof-film-finding dt { color: #d3c4b8; font-size: .68rem; }
+.proof-film-finding dd {
+  display: flex;
+  gap: .33rem;
+  align-items: baseline;
+  margin-top: .22rem;
+  color: #d3c4b8;
+  font: 600 clamp(.64rem, 1.15vw, .86rem)/1.15 var(--font-mono);
+}
+.proof-film[data-proof-phase="before"] .proof-value-before,
+.proof-film[data-proof-phase="compare"] .proof-value-before,
+.proof-film[data-proof-phase="compare"] .proof-value-after,
+.proof-film[data-proof-phase="after"] .proof-value-after { color: #fff4e5; }
+
+.proof-static-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 1rem;
+}
+.proof-static-comparison .proof-film-window { grid-area: auto; box-shadow: none; }
+.proof-static-comparison .proof-sample { height: clamp(13rem, 33vw, 18rem); }
+.proof-static-comparison .proof-sample-title { font-size: clamp(1.55rem, 3.5vw, 3.2rem); }
+
+@media (min-width: 900px) {
+  .proof-film-layout {
+    grid-template-columns: minmax(12rem, .36fr) minmax(0, 1fr);
+    grid-template-rows: 1fr 1fr;
+    grid-template-areas: "intro sample" "findings sample";
+    gap: 1.55rem clamp(1.8rem, 4vw, 4.5rem);
+  }
+  .proof-film-intro { align-self: end; }
+  .proof-film-break { display: initial; }
+  .proof-film-instruction { max-width: 23ch; margin-top: .9rem; font-size: 1rem; }
+  .proof-film-label { font-size: .73rem; }
+  .proof-film-chrome { min-height: 2.7rem; padding-inline: 1rem; font-size: .74rem; }
+  .proof-sample { height: clamp(19rem, 51dvh, 32rem); }
+  .proof-specimen { padding-block: 1.35rem; }
+  .proof-sample-copy { padding-bottom: 0; }
+  .proof-sample-title { margin: .65rem 0 .75rem; }
+  .proof-sample-body { min-height: 3.1rem; }
+  .proof-sample-action { min-height: 2.2rem; padding-inline: .8rem; }
+  .proof-sample-labels { inset: auto 1rem .75rem; font-size: .67rem; }
+  .proof-film-findings { grid-template-columns: 1fr; gap: .95rem; }
+  .proof-film-finding { padding-top: .65rem; }
+  .proof-film-finding dt { font-size: .77rem; }
+}

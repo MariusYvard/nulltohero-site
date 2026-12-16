@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   motion,
   useScroll,
@@ -8,15 +8,16 @@ import {
   useMotionTemplate,
   useMotionValueEvent,
   cubicBezier,
-  backOut,
-  useReducedMotion,
   type MotionValue,
 } from "motion/react";
 import dynamic from "next/dynamic";
 import { AnimatedSpan, Terminal, TypingAnimation } from "@/components/ui/terminal";
 import { ScrollHint } from "@/components/ScrollHint";
+import { StaticShowcase } from "@/components/ShowcaseAudit";
+import { ShowcaseFilm } from "@/components/ShowcaseFilm";
+import { jumpToPagePosition, useReducedMotionPreference } from "@/components/SmoothScroll";
 import { PHASES, type Phase } from "@/lib/pipeline";
-import { PLUGIN, SPEC_LINE } from "@/lib/facts";
+import { PLUGIN } from "@/lib/facts";
 
 /* three.js and @react-three/fiber, in their own chunk, fetched when show3d flips.
    Statically imported they landed in the home page's own <script>: 857 KB raw, on every
@@ -117,11 +118,34 @@ const B: number[] = WEIGHT.reduce<number[]>((acc, w) => [...acc, acc[acc.length 
 const WIPE = 0.05; // scroll a boundary costs — constant, so every cut has the same weight
 const SETTLE = 0.01; // an act is fully on screen just past its mark
 
+// Holds allow the reader to inspect the draft, its split view, and the final page.
+const FIRST_SWEEP_START = B[4] + 0.069;
+const COMPARE_HOLD_START = B[4] + 0.117;
+const FINAL_SWEEP_START = B[5] + 0.008;
+const AFTER_HOLD_START = B[5] + 0.058;
+const FILM_SCROLL_STOPS = [B[4], FIRST_SWEEP_START, COMPARE_HOLD_START, FINAL_SWEEP_START, AFTER_HOLD_START, B[6]];
+
+const SCENE_LINKS = [
+  { label: "Start", progress: 0 },
+  { label: "Audit", progress: (B[4] + FIRST_SWEEP_START) / 2 },
+  { label: "Compare", progress: (COMPARE_HOLD_START + FINAL_SWEEP_START) / 2 },
+  { label: "Fix", progress: AFTER_HOLD_START + 0.01 },
+] as const;
+
+function getChapter(progress: number): typeof SCENE_LINKS[number]["label"] | null {
+  if (progress < B[1]) return "Start";
+  if (progress < B[4] || progress >= B[6]) return null;
+  if (progress < COMPARE_HOLD_START) return "Audit";
+  if (progress < AFTER_HOLD_START) return "Compare";
+  return "Fix";
+}
+
+
 /* No act ever fades out. Each one is COVERED by the next, and every boundary
    uses its own mechanism and its own easing, so nothing repeats:
      0>1 a blind pulls down     1>2 the terminal grows into the page
      2>3 the effects iris open   3>4 hard cut (the detector freezes the frame)
-     4>5 a correction sweeps by  5>6 the frame opens like a lens
+     4>5 the same proof is corrected in place  5>6 the frame opens like a lens
    The outgoing act keeps moving underneath, so it never reads as a still. */
 /* Wipes are SCRUBBED, so they need in-out curves, not expo-out. An expo-out wipe
    is ~90% done at the midpoint of its scroll window: it snaps shut and then waits,
@@ -130,31 +154,10 @@ const SETTLE = 0.01; // an act is fully on screen just past its mark
 const E_SHADE = cubicBezier(0.7, 0, 0.3, 1); // weighted, a blind with mass
 const E_EXPAND = cubicBezier(0.45, 0, 0.2, 1); // the window opens, still tracking
 const E_IRIS = cubicBezier(0.5, 0, 0.3, 1);
-const E_SWEEP = cubicBezier(0.85, 0, 0.15, 1); // slow-fast-slow: a hand swiping across
 const E_BAND = cubicBezier(0.5, 0, 0.25, 1);
 const E_DRIFT = cubicBezier(0.16, 1, 0.3, 1);
 
 type Move = { x?: number; y?: number; scale?: number; rotate?: number };
-
-/* [tag, text, left, top, mobile top].
-   The left/top pair scatters the stamps across the specimen the way a marked-up print
-   looks, and it was tuned at desktop width only. At 375px it fell apart twice: a stamp
-   at left 58% starts at 217px and runs up to 280px wide, so it ended 122px outside the
-   viewport, and the two lowest ones (72%, 86%) sat underneath the narration card. On a
-   phone every stamp goes to a single left margin and takes the fifth column instead.
-
-   The mobile tops are bounded at BOTH ends, and the first attempt only respected one:
-   they ran 8% to 60%, and 8% of a 667px screen is 53px, which is under a nav that
-   measures 73px — the top stamp lost its badge behind the header. The usable band is
-   the nav (73px, 11%) to the card (485px, 73%). These five sit at 14% to 62%, so the
-   first clears the nav by 20px and the last clears the card by 21px. */
-const ANNOTS: [string, string, string, string, string][] = [
-  ["FAIL", "gradient text on a heading that has to be read", "8%", "12%", "14%"],
-  ["FAIL", "body set at 13px, the floor is 16px", "58%", "30%", "26%"],
-  ["FAIL", "no visible focus ring on the only CTA", "10%", "58%", "38%"],
-  ["WARN", "three identical cards: a template, not a decision", "56%", "72%", "50%"],
-  ["FAIL", "font chosen by nobody, for no reason", "30%", "86%", "62%"],
-];
 
 /* A full-page act. `clip` wipes it in; `enter`/`under` drift its content so the
    incoming and the outgoing layer move against each other. Opacity is a step,
@@ -162,6 +165,7 @@ const ANNOTS: [string, string, string, string, string][] = [
 function Act({
   sp,
   i,
+  endAct = i,
   clip,
   bgColor,
   enter = {},
@@ -172,6 +176,7 @@ function Act({
 }: {
   sp: MotionValue<number>;
   i: number;
+  endAct?: number;
   clip?: MotionValue<string>;
   /** An animatable background, for an act whose surface arrives before its content. */
   bgColor?: MotionValue<string>;
@@ -182,8 +187,8 @@ function Act({
   className?: string;
 }) {
   const s = B[i];
-  const e = B[i + 1];
-  const last = i === 6;
+  const e = B[endAct + 1];
+  const last = endAct === 6;
 
   const on = hardCut ? s - 0.003 : s - WIPE - 0.03;
   const off = last ? 9 : e + 0.03;
@@ -223,41 +228,7 @@ function Act({
   );
 }
 
-/* One redline that slams in like a stamp (overshoot settle), staggered by index. */
-function Annotation({ sp, k, tag, txt, l, t, mt }: { sp: MotionValue<number>; k: number; tag: string; txt: string; l: string; t: string; mt: string }) {
-  const start = B[4] + 0.012 + k * 0.019;
-  const opacity = useTransform(sp, [start, start + 0.014], [0, 1]);
-  const scale = useTransform(sp, [start, start + 0.06], [1.9, 1], { ease: backOut });
-  const rotate = useTransform(sp, [start, start + 0.06], [k % 2 ? 10 : -10, k % 2 ? 0.8 : -0.8], { ease: backOut });
-  return (
-    <motion.span
-      /* left/top as custom properties, not as inline left/top: an inline style cannot
-         carry a media query, and these two positions have to differ by breakpoint. */
-      style={{ opacity, scale, rotate, transformOrigin: "center", ["--ax" as string]: l, ["--ay" as string]: t, ["--my" as string]: mt }}
-      className="absolute left-4 top-[var(--my)] flex max-w-[min(280px,calc(100vw-2rem))] items-baseline gap-2 rounded border border-line bg-paper-high px-2.5 py-1.5 font-mono text-xs text-ink shadow-xl sm:left-[var(--ax)] sm:top-[var(--ay)] sm:max-w-[280px]"
-    >
-      {/* Staging, not chrome. These stamps depict an audit overlay landing on the slop
-          page, so they are drawn the way such an overlay looks rather than the way this
-          site's own buttons are built: white on --red is 3.68:1 and white on --amber is
-          2.18:1, both under AA. Deliberate, and therefore declared: the exemption is
-          machine-readable so the audit subtracts it from the count instead of a human
-          waving it away every run. Scope is this element only. If these badges ever stop
-          being a depiction and start being real UI, delete the attribute, do not widen it.
-          See the exemption doctrine in NOTES.md. */}
-      <b
-        data-contrast-exempt="staging"
-        data-contrast-exempt-reason="Depicts the audit overlay stamping the slop page (act 4). The badge's unreadability is the subject, not a defect in this site's own controls."
-        className={`rounded px-1.5 py-0.5 text-[0.66rem] font-bold text-white ${tag === "FAIL" ? "bg-red" : "bg-amber"}`}
-      >
-        {tag}
-      </b>
-      <span>{txt}</span>
-    </motion.span>
-  );
-}
-
-/* The slop page. Rendered twice (act 3 live, act 4 frozen under the redlines),
-   so the hard cut between them lands on identical pixels and reads as a freeze.
+/* The exaggerated draft that precedes the correction film.
 
    aria-hidden, and that is not a detail. Every act ships in the initial HTML — only
    clip-path and opacity decide what a human sees — so in document order this parody
@@ -280,7 +251,7 @@ function SlopPage({ orbY, orbScale }: { orbY: MotionValue<string>; orbScale?: Mo
           <span>Features&ensp;Pricing&ensp;Blog</span>
         </div>
         <p className="mb-3.5 bg-gradient-to-r from-[#a78bfa] to-[#ec4899] bg-clip-text text-[clamp(2.6rem,8vw,4.8rem)] font-extrabold leading-[1.04] text-transparent">NullToHero</p>
-        <p className="mb-[22px] text-[15px] text-[#9d97bd]">Unleash the power of AI-driven synergy, instantly.</p>
+        <p className="mb-[22px] text-[13px] text-[#9d97bd]">Unleash the power of AI-driven synergy, instantly.</p>
         <span className="inline-block rounded-full bg-gradient-to-r from-[#8b5cf6] to-[#ec4899] px-[30px] py-[11px] text-sm font-bold text-white">Get Started</span>
         <div className="mt-[7vh] flex gap-3.5">
           {[0, 1, 2].map((n) => <span key={n} className="h-[72px] flex-1 rounded-[10px] border border-white/10 bg-white/[0.06] backdrop-blur" />)}
@@ -291,8 +262,20 @@ function SlopPage({ orbY, orbScale }: { orbY: MotionValue<string>; orbScale?: Mo
 }
 
 export function HeroScrolly() {
-  const trackRef = useRef<HTMLDivElement>(null);
+  const reduce = useReducedMotionPreference();
+  return (
+    <>
+      {!reduce && <div className="motion-reduce:hidden"><AnimatedShowcase /></div>}
+      <StaticShowcase />
+    </>
+  );
+}
+
+function AnimatedShowcase() {
+  const trackRef = useRef<HTMLElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const [idx, setIdx] = useState(0);
+  const [chapter, setChapter] = useState<ReturnType<typeof getChapter>>("Start");
   const [mounted, setMounted] = useState(false);
   const [show3d, setShow3d] = useState(false);
   /* Phone only: the narration card opens on demand. At 400px on a desktop it is a note
@@ -302,27 +285,35 @@ export function HeroScrolly() {
      open at act 3, and re-tapping at every wipe would be its own defect. */
   const [openCard, setOpenCard] = useState(false);
 
-  const reduce = useReducedMotion();
-
   const { scrollYProgress } = useScroll({ target: trackRef, offset: ["start start", "end end"] });
   const sp = scrollYProgress;
 
-  useEffect(() => {
-    setMounted(true);
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setIdx(6);
-      setShow3d(true);
-    }
+  const jumpToScene = useCallback((progress: number) => {
+    const track = trackRef.current;
+    const stage = stageRef.current;
+    if (!track || !stage) return;
+    const bounds = track.getBoundingClientRect();
+    const travel = bounds.height - stage.getBoundingClientRect().height;
+    jumpToPagePosition(Math.round(bounds.top + window.scrollY + travel * progress));
   }, []);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      setMounted(true);
+      const requested = new URLSearchParams(location.search).get("scene");
+      const scene = SCENE_LINKS.find(({ label }) => label.toLowerCase() === requested);
+      if (scene) jumpToScene(scene.progress);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [jumpToScene]);
 
   useMotionValueEvent(scrollYProgress, "change", (v) => {
     let ni = 6;
     for (let k = 0; k < 7; k++) if (v < B[k + 1]) { ni = k; break; }
     setIdx(ni);
-    // Warm the WebGL context two acts early. Mounting it at act 5 meant R3F was still
-    // initialising (context + canvas texture) while the reader arrived on act 6, so the
-    // word turned up late. Still gated: nothing WebGL exists on first paint.
-    if (ni >= 4) setShow3d(true);
+    setChapter(getChapter(v));
+    // Warm the final wordmark after the correction sweep has settled.
+    if (v >= AFTER_HOLD_START) setShow3d(true);
   });
 
   /* The terminal's screen, in viewport percentages, measured rather than assumed.
@@ -421,16 +412,8 @@ export function HeroScrolly() {
   const r3 = useTransform(p3, [0, 1], [0, 92]);
   const clip3 = useMotionTemplate`circle(${r3}% at 50% 42%)`;
 
-  // 3>4 hard cut. The detector freezes the frame: the change is in the content, not a fade.
-  const sat4 = useTransform(sp, [B[4], B[4] + 0.022], [1, 0.28]);
-  const filter4 = useMotionTemplate`saturate(${sat4})`;
-
-  // 4>5 a correction pass sweeps left to right, red edge first
-  const p5 = useTransform(sp, [B[5] - WIPE, B[5] + SETTLE], [0, 1], { ease: E_SWEEP });
-  const x5 = useTransform(p5, [0, 1], [100, 0]);
-  const clip5 = useMotionTemplate`inset(0% ${x5}% 0% 0%)`;
-  const barX = useTransform(p5, [0, 1], ["0%", "100%"]);
-  const barOp = useTransform(p5, [0, 0.04, 0.94, 1], [0, 1, 1, 0]);
+  // The audit and its corrections share their stage, crop and scroll clock.
+  const proofReveal = useTransform(sp, FILM_SCROLL_STOPS, [0, 0, 0.52, 0.52, 1, 1]);
 
   // 5>6 the frame opens like a lens onto the black
   const p6 = useTransform(sp, [B[6] - WIPE, B[6] + SETTLE], [0, 1], { ease: E_BAND });
@@ -448,7 +431,7 @@ export function HeroScrolly() {
   const copyOp = useTransform(sp, [B[6] + 0.02, B[6] + 0.06], [0, 1]);
 
   return (
-    <section ref={trackRef} data-act={idx} className="relative h-[940vh]" aria-labelledby="hero-title">
+    <section ref={trackRef} data-story-mode="animated" data-scroll-state={idx} data-act={idx} className="relative h-[940vh]" aria-labelledby="hero-title">
       {/* 100dvh. The three viewport units each get this wrong in their own way on a phone.
           `vh` is the LARGE viewport, the size the page would be with the toolbar hidden,
           so the stage ran taller than the visible area and the card's chips sat under the
@@ -459,7 +442,7 @@ export function HeroScrolly() {
           The cost is real and accepted: dvh changes as the toolbar hides, so the stage
           re-centres its specimen once, early. A band of black under a full-bleed act is
           the more expensive of the two. Identical to vh on desktop. */}
-      <div className="sticky top-0 h-[100dvh] overflow-hidden">
+      <div ref={stageRef} className="sticky top-0 h-[100dvh] overflow-hidden">
         {/* 0 — NULL: a blank sheet, and the word writes itself onto it.
             The writing is time-based, NOT scroll-scrubbed: a hand has its own rhythm,
             and scrubbing would tie the pen's speed to the reader's wheel. Once written
@@ -474,7 +457,8 @@ export function HeroScrolly() {
               <rect width="100%" height="100%" filter="url(#paper-grain)" opacity="0.4" />
             </svg>
           </div>
-          <div className="relative -rotate-2 select-none" aria-hidden="true">
+          <div className="relative mx-auto w-[min(90%,60rem)] text-center text-[#29221e]">
+          <div className="relative mx-auto w-fit -rotate-2 select-none" aria-hidden="true">
             <div
               className="flex items-baseline whitespace-nowrap text-[clamp(3.5rem,14.5vw,12.5rem)] leading-[1.15] text-[#dd3f2a]"
               style={{ fontFamily: '"Black Monster", cursive' }}
@@ -488,7 +472,7 @@ export function HeroScrolly() {
                      and only opens as the stroke passes: a brush ascender leans left of
                      its box, and a fixed -30% would leave red specks on the blank sheet
                      before the pen has touched it. */
-                  initial={reduce ? false : { clipPath: "inset(-30% 100% -30% 0%)" }}
+                  initial={{ clipPath: "inset(-30% 100% -30% 0%)" }}
                   animate={{ clipPath: "inset(-30% -30% -30% -30%)" }}
                   transition={{ delay, duration, ease: [0.35, 0, 0.2, 1] }}
                 >
@@ -504,7 +488,7 @@ export function HeroScrolly() {
                 strokeLinecap="round"
                 /* opacity snaps on with the stroke: a round cap on a zero-length path
                    paints a dot, which would sit on the blank sheet as a stray speck */
-                initial={reduce ? false : { pathLength: 0, opacity: 0 }}
+                initial={{ pathLength: 0, opacity: 0 }}
                 animate={{ pathLength: 1, opacity: 1 }}
                 transition={{
                   pathLength: { delay: 2.0, duration: 0.4, ease: [0.4, 0, 0.2, 1] },
@@ -513,10 +497,14 @@ export function HeroScrolly() {
               />
             </svg>
           </div>
-
-          {/* The sheet says nothing about scrolling, and everything past it needs a
-              scroll. Leaves as soon as it is obeyed. */}
-          <ScrollHint sp={sp} />
+          <h1 id="hero-title" className="mt-5 text-[clamp(1.8rem,4vw,3.35rem)] leading-[1.05] font-black tracking-tight sm:mt-8">
+            See what the audit changes.
+          </h1>
+          <p className="mx-auto mt-3 max-w-[33ch] text-base leading-snug text-[#514843] sm:text-lg">
+            Follow a site from first draft to fixes. Scroll through the demo or jump straight to the audit.
+          </p>
+          </div>
+          <div className="pointer-events-none absolute inset-0 hidden lg:block"><ScrollHint sp={sp} /></div>
         </Act>
 
         {/* 1 — TERMINAL: the blind lands, the command types itself. */}
@@ -575,55 +563,19 @@ export function HeroScrolly() {
           {mounted && <SlopPage orbY={orbY} orbScale={bloom} />}
         </Act>
 
-        {/* 4 — ANALYSIS: hard cut onto the same frame, which then freezes and desaturates
-            while the redlines stamp in. No fade: the detector interrupts. */}
-        <Act sp={sp} i={4} hardCut under={{ x: -60 }} className="bg-[#0d0921]">
-          {/* The SAME padding as the Act grid, and it is not optional.
-              Acts 3 and 4 render one SlopPage so the hard cut between them lands on
-              identical pixels and reads as a freeze frame (see NOTES). Act 3's copy sits
-              in the Act's grid and act 4's in this absolute one, so padding only the
-              first would have moved the specimen between the two acts and turned the
-              freeze into a jump. Same numbers, both places. */}
-          <motion.div style={{ filter: filter4, opacity: 0.55 }} className="pointer-events-none absolute inset-0 grid place-items-center pb-48 pt-20 sm:p-0">
-            {mounted && <SlopPage orbY={orbY} />}
-          </motion.div>
-          <div className="absolute inset-0">
-            {ANNOTS.map((a, k) => (
-              <Annotation key={k} sp={sp} k={k} tag={a[0]} txt={a[1]} l={a[2]} t={a[3]} mt={a[4]} />
-            ))}
-          </div>
+        {/* 4–5 — The redline reveals the corrected version in the same frame. */}
+        <Act sp={sp} i={4} endAct={5} hardCut className="bg-paper">
+          <ShowcaseFilm reveal={proofReveal} phase={chapter === "Fix" ? "after" : chapter === "Compare" ? "compare" : "before"} />
         </Act>
-
-        {/* 5 — CORRECTED: a correction pass sweeps the analysis away, left to right. */}
-        <Act sp={sp} i={5} clip={clip5} enter={{ x: 70 }} under={{ scale: 1.06 }} className="bg-paper-high">
-          <div className="w-[min(84vw,620px)]">
-            <div className="mb-[7vh] flex justify-between text-[15px] text-ink-faint"><b className="font-extrabold text-ink">NullToHero</b><span>Docs&ensp;Pricing</span></div>
-            <p className="mb-4 text-[clamp(2.2rem,6vw,4rem)] font-black leading-[1.05] tracking-tight text-ink">From null to hero,<br />one correction at a time.</p>
-            <p className="mb-[22px] max-w-[42ch] text-lg text-ink-soft">A Claude plugin that gives every page the judgment layer.</p>
-            {/* Real link, unlike the mock CTAs in acts 2 and 3. This is the corrected
-                page: if a reader reaches for it, they're reaching for the real thing. */}
-            <a href="#install" className="inline-flex min-h-12 items-center rounded bg-red-solid px-[22px] font-bold text-white hover:bg-red-deep">
-              Install in one line →
-            </a>
-            <div className="mt-[7vh] font-mono text-sm text-ink-faint">{SPEC_LINE}</div>
-          </div>
-        </Act>
-
-        {/* the red edge that rides the correction sweep */}
-        <motion.div
-          style={{ left: barX, opacity: barOp, zIndex: 7 }}
-          className="pointer-events-none absolute inset-y-0 w-[3px] bg-red shadow-[0_0_30px_8px_rgba(233,69,52,0.5)]"
-          aria-hidden="true"
-        />
 
         {/* 6 — HERO: the frame opens like a lens onto the black. 3D wordmark + pro copy. */}
         <Act sp={sp} i={6} clip={clip6} enter={{ scale: 1.14 }} className="bg-[oklch(15%_0.006_265)]">
           {show3d && <Wordmark3D active={idx === 6} progress={extrude} />}
-          <motion.div style={{ y: copyY, opacity: copyOp }} className="pointer-events-none absolute inset-x-0 bottom-[7vh] mx-auto max-w-6xl px-6 sm:bottom-[12vh]">
+          <motion.div style={{ y: copyY, opacity: copyOp }} className="pointer-events-none absolute inset-x-0 bottom-22 mx-auto max-w-6xl px-6 sm:bottom-[12vh]">
             <p className="font-mono text-xs uppercase tracking-widest text-red sm:text-sm">Claude plugin · v{PLUGIN.version} · {PLUGIN.licence}</p>
-            <h1 id="hero-title" className="mt-3 text-3xl font-black leading-[1.05] tracking-tight sm:mt-4 sm:text-5xl sm:leading-[1.02] md:text-6xl">
+            <p className="mt-3 text-3xl font-black leading-[1.05] tracking-tight sm:mt-4 sm:text-5xl sm:leading-[1.02] md:text-6xl">
               Every page is born null.<br /><span className="text-red">This one corrects itself.</span>
-            </h1>
+            </p>
             <p className="mt-4 max-w-xl text-base text-ink-soft sm:mt-5 sm:text-lg">
               AI can already build your website. It can&apos;t tell you it&apos;s ugly. NullToHero gives Claude the judgment layer.
             </p>
@@ -635,9 +587,9 @@ export function HeroScrolly() {
               <b className="rounded bg-green px-1.5 py-0.5 text-[0.66rem] font-bold text-paper-dim">PASS</b>
               <span>corrected. committed. calm.</span>
             </p>
-            <div className="pointer-events-auto mt-7 flex flex-wrap gap-3">
-              <a href="#install" className="inline-flex min-h-12 items-center rounded-md bg-red-solid px-6 font-bold text-white hover:bg-red-deep">Install in one line</a>
-              <a href="/journey" className="inline-flex min-h-12 items-center rounded-md border border-line px-6 font-bold text-ink hover:bg-paper-high">Watch the journey</a>
+            <div inert={idx !== 6} className="pointer-events-auto mt-7 flex flex-wrap gap-3">
+              <a href="#install" className="inline-flex min-h-12 items-center rounded-md bg-red-solid px-6 font-bold text-white hover:bg-red-deep">Install NullToHero</a>
+              <a href="/journey/" className="inline-flex min-h-12 items-center rounded-md border border-line px-6 font-bold text-ink hover:bg-paper-high">Read the walkthrough</a>
             </div>
           </motion.div>
         </Act>
@@ -654,18 +606,15 @@ export function HeroScrolly() {
             language: act 4 stamps its verdicts on cards, and this is the same examiner
             speaking.
 
-            Not a heading. The titles swap as you scroll, and a document outline whose
-            h2 changes identity under the reader is worse than no h2: the hero's
-            outline is its h1, in act 6. */}
+            The titles swap during scroll. The heading in act 0 provides the fixed
+            page outline. */}
         {/* The same seven beats, as static text, for everything that is not an eye.
             The card below renders NARRATION[idx], and idx only leaves 0 when a real
             scroll listener fires in a real viewport: so acts 1 to 6 reached the served
             HTML never. The mechanics of the product and five of its six phases were
             visible to humans and absent for crawlers, on the sitemap's priority-1 URL —
             the exact inversion of the point. No new copy: same array, rendered whole.
-            This list is also the accessible equivalent of the whole hero, which is why
-            the visual card is aria-hidden rather than duplicated into a screen reader
-            one act at a time. */}
+            This list gives assistive technology the whole walkthrough in document order. */}
         <ul className="sr-only">
           {NARRATION.map((a) => (
             <li key={a.n}>
@@ -678,24 +627,15 @@ export function HeroScrolly() {
           ))}
         </ul>
 
-        <motion.div
+        {idx > 0 && idx < 4 && <motion.div
           key={mounted ? idx : 0}
-          aria-hidden="true"
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-          className="hero-narration pointer-events-none absolute bottom-6 left-[clamp(1.25rem,4vw,3rem)] z-20 max-w-[min(88vw,25rem)]"
+          className="hero-narration pointer-events-none absolute inset-x-4 bottom-20 z-20 max-w-[25rem] sm:right-auto sm:bottom-6 sm:left-[clamp(1.25rem,4vw,3rem)] sm:max-w-[min(46vw,25rem)]"
         >
           {(() => {
-            const a = NARRATION[mounted ? idx : 0];
-            /* Act 6 keeps the bare line it always had: its own copy does the talking. */
-            if (!a.title) {
-              return (
-                <p className="font-mono text-sm text-ink-faint">
-                  {a.n} — {a.caption}
-                </p>
-              );
-            }
+            const a = NARRATION[idx];
             return (
               <div className="rounded-lg border border-line bg-paper/85 p-4 backdrop-blur-md sm:p-5">
                 <p className="font-mono text-sm text-red">
@@ -705,7 +645,7 @@ export function HeroScrolly() {
                 {/* Below sm this is what the toggle reveals. From sm up there is no toggle
                     and no hiding: the class list, not a second render path, so the two
                     breakpoints can never drift apart. */}
-                <div className={openCard ? "" : "hidden sm:block"}>
+                <div id="hero-scene-details" className={openCard ? "" : "hidden sm:block"}>
                   <p className="mt-2 text-sm leading-relaxed text-ink-soft">{a.short}</p>
                   <div className="mt-4 flex flex-wrap gap-1.5">
                     {a.commands?.map((c) => (
@@ -718,18 +658,10 @@ export function HeroScrolly() {
                     ))}
                   </div>
                 </div>
-                {/* pointer-events-auto: the card's container is none, so the whole hero
-                    stays scrollable and only this button takes the tap. min-h-12 is 48px,
-                    Google's mobile guideline; the 12px label alone would miss the WCAG
-                    floor by half.
-                    tabIndex -1 and no aria: the card is aria-hidden, and a focusable
-                    control inside a hidden subtree is a trap — focus lands somewhere a
-                    screen reader cannot describe. Nothing is lost by removing it: it
-                    reveals `short` and the chips, which the sr-only list above already
-                    states in full, unconditionally. */}
                 <button
                   type="button"
-                  tabIndex={-1}
+                  aria-expanded={openCard}
+                  aria-controls="hero-scene-details"
                   onClick={() => setOpenCard((o) => !o)}
                   className="pointer-events-auto -mb-2 mt-1 inline-flex min-h-12 items-center gap-1.5 font-mono text-xs text-red sm:hidden"
                 >
@@ -739,7 +671,23 @@ export function HeroScrolly() {
               </div>
             );
           })()}
-        </motion.div>
+        </motion.div>}
+        <nav
+          aria-label="Walkthrough scenes"
+          className="hero-narration absolute inset-x-4 bottom-4 z-30 grid grid-cols-4 gap-1 rounded-xl border border-line bg-paper/95 p-1 font-mono text-xs text-ink shadow-lg sm:right-[clamp(1.25rem,4vw,3rem)] sm:bottom-6 sm:left-auto sm:w-[min(48vw,23rem)] sm:text-sm"
+        >
+          {SCENE_LINKS.map(({ label, progress }) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => jumpToScene(progress)}
+              aria-current={chapter === label ? "step" : undefined}
+              className="min-h-11 min-w-0 rounded-lg px-2 font-semibold transition-colors hover:bg-line/45 aria-[current=step]:bg-red-solid aria-[current=step]:text-white"
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
       </div>
     </section>
   );

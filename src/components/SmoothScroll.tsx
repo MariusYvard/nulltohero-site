@@ -1,6 +1,30 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import type Lenis from "lenis";
+
+type ScrollWindow = Window & { __lenis?: Lenis };
+const MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
+function subscribeToMotionPreference(update: () => void) {
+  const media = window.matchMedia(MOTION_QUERY);
+  media.addEventListener("change", update);
+  return () => media.removeEventListener("change", update);
+}
+
+export function useReducedMotionPreference() {
+  return useSyncExternalStore(
+    subscribeToMotionPreference,
+    () => window.matchMedia(MOTION_QUERY).matches,
+    () => false,
+  );
+}
+
+export function jumpToPagePosition(top: number) {
+  const lenis = (window as ScrollWindow).__lenis;
+  if (lenis) lenis.scrollTo(top, { immediate: true, force: true });
+  else window.scrollTo({ top, behavior: "instant" });
+}
 
 /**
  * Lenis smooth scroll. It eases the native scroll position, so every
@@ -9,11 +33,11 @@ import { useEffect } from "react";
  * (syncTouch stays off so mobile keeps its native scroll).
  */
 export function SmoothScroll() {
+  const reduce = useReducedMotionPreference();
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (reduce || window.matchMedia(MOTION_QUERY).matches) return;
 
-    let lenis: { raf: (t: number) => void; destroy: () => void } | undefined;
+    let lenis: Lenis | undefined;
     let raf = 0;
     let cancelled = false;
 
@@ -30,7 +54,7 @@ export function SmoothScroll() {
       });
       // Exposed so anchors / tooling can drive the scroll through Lenis
       // (a raw window.scrollTo would fight Lenis's rAF loop).
-      (window as unknown as { __lenis?: unknown }).__lenis = lenis;
+      (window as ScrollWindow).__lenis = lenis;
       const loop = (time: number) => {
         lenis?.raf(time);
         raf = requestAnimationFrame(loop);
@@ -42,9 +66,9 @@ export function SmoothScroll() {
       cancelled = true;
       if (raf) cancelAnimationFrame(raf);
       lenis?.destroy();
-      delete (window as unknown as { __lenis?: unknown }).__lenis;
+      delete (window as ScrollWindow).__lenis;
     };
-  }, []);
+  }, [reduce]);
 
   return null;
 }
